@@ -1,0 +1,19 @@
+{
+  "name": "delivery-tracker-mock-api",
+  "version": "1.0.0",
+  "description": "Local mock API for the Delivery Tracker apps",
+  "private": true,
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/api.test.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "multer": "^2.5.0"
+  }
+}
