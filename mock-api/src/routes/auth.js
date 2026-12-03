@@ -6,7 +6,11 @@ function authRoutes({ users, accessTokens, refreshTokens }) {
 
   router.post('/login', (req, res) => {
     const { email, password } = req.body || {};
-    const user = users.find((item) => item.email === email && item.password === password);
+    // console.log(req.body);
+
+    const user = users.find(
+      (item) => item.email === email && item.password === password,
+    );
     if (!user) throw new ApiError(401, 'Wrong email or password');
 
     res.json({
