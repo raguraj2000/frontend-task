@@ -71,8 +71,19 @@ function UpdateDeliveryForm({ delivery }: { delivery: Delivery }) {
   const addChange = useChangesStore((s) => s.addChange);
   const location = useLocation();
 
-  const [status, setStatus] = useState(delivery.status);
-  const [remarks, setRemarks] = useState(delivery.remarks ?? '');
+  // A change saved on this phone may not be on the server yet. Start from it,
+  // or a second edit would send the old status and undo the first one.
+  const [latestChange] = useState(() =>
+    useChangesStore
+      .getState()
+      .changes.find((c) => c.deliveryId === delivery.id && c.state !== 'sent'),
+  );
+  const currentStatus = latestChange?.status ?? delivery.status;
+
+  const [status, setStatus] = useState(currentStatus);
+  const [remarks, setRemarks] = useState(
+    latestChange?.remarks ?? delivery.remarks ?? '',
+  );
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [showPhotoError, setShowPhotoError] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -83,7 +94,7 @@ function UpdateDeliveryForm({ delivery }: { delivery: Delivery }) {
 
   // The API needs a photo when the status CHANGES to Delivered
   const isPhotoMissing =
-    status === 'Delivered' && delivery.status !== 'Delivered' && !photoUri;
+    status === 'Delivered' && currentStatus !== 'Delivered' && !photoUri;
 
   const onSave = async () => {
     if (isSavingRef.current) return; // already saving: don't add the change twice
@@ -101,7 +112,7 @@ function UpdateDeliveryForm({ delivery }: { delivery: Delivery }) {
       deliveryId: delivery.id,
       orderNumber: delivery.orderNumber,
       customer: delivery.customer,
-      fromStatus: delivery.status,
+      fromStatus: currentStatus,
       status,
       remarks: remarks.trim(),
       photoUri,
@@ -130,7 +141,7 @@ function UpdateDeliveryForm({ delivery }: { delivery: Delivery }) {
         >
           {/* Summary */}
           <View style={styles.card}>
-            <StatusChip status={delivery.status} />
+            <StatusChip status={currentStatus} />
             <AppText variant='label'>{delivery.customer}</AppText>
             <AppText>
               {delivery.address}, {delivery.pinCode}

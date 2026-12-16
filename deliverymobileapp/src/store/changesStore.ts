@@ -3,6 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import Storage from 'expo-sqlite/kv-store';
 import { File, Paths } from 'expo-file-system';
 import { deliveriesApi } from '@/services/deliveriesApi';
+import { deliveryCache } from '@/lib/deliveryCache';
 import { authStorage } from '@/services/authStorage';
 import { getErrorMessage, isNetworkError } from '@/services/api';
 import { PendingChange } from '@/types';
@@ -21,6 +22,7 @@ interface ChangesStore {
 }
 
 let isSyncing = false;
+let syncAgain = false; // a save or Retry came in while a sync was running
 
 export const useChangesStore = create<ChangesStore>()(
   persist(
@@ -31,6 +33,40 @@ export const useChangesStore = create<ChangesStore>()(
             c.changeId === changeId ? { ...c, ...data } : c,
           ),
         });
+
+      // Sends every waiting change once, oldest first
+      const sendWaitingChanges = async () => {
+        // oldest first, so changes reach the server in the order they were made
+        const waiting = get()
+          .changes.filter((c) => c.state === 'waiting')
+          .reverse();
+
+        for (const change of waiting) {
+          // an earlier change for this delivery failed -> wait for its Retry
+          const hasFailedBefore = get().changes.some(
+            (c) => c.state === 'failed' && c.deliveryId === change.deliveryId,
+          );
+          if (hasFailedBefore) continue;
+
+          try {
+            const updated = await deliveriesApi.updateDelivery(change);
+            deliveryCache.save([updated]); // update screen opens with new data
+            updateChange(change.changeId, {
+              state: 'sent',
+              sentAt: new Date().toISOString(),
+            });
+          } catch (error: any) {
+            // no internet or session expired -> keep waiting, try later
+            if (isNetworkError(error) || error.response.status === 401) return;
+
+            // server rejected it -> failed, driver can Retry
+            updateChange(change.changeId, {
+              state: 'failed',
+              error: getErrorMessage(error),
+            });
+          }
+        }
+      };
 
       return {
         changes: [],
@@ -60,41 +96,22 @@ export const useChangesStore = create<ChangesStore>()(
         },
 
         syncChanges: async () => {
-          const { refreshToken } = await authStorage.getTokens();
-          if (isSyncing || !refreshToken) return; // already running / logged out
+          if (isSyncing) {
+            syncAgain = true; // the running sync goes round once more
+            return;
+          }
           isSyncing = true;
 
-          // oldest first, so changes reach the server in the order they were made
-          const waiting = get()
-            .changes.filter((c) => c.state === 'waiting')
-            .reverse();
-
-          for (const change of waiting) {
-            // an earlier change for this delivery failed -> wait for its Retry
-            const hasFailedBefore = get().changes.some(
-              (c) => c.state === 'failed' && c.deliveryId === change.deliveryId,
-            );
-            if (hasFailedBefore) continue;
-
-            try {
-              await deliveriesApi.updateDelivery(change);
-              updateChange(change.changeId, {
-                state: 'sent',
-                sentAt: new Date().toISOString(),
-              });
-            } catch (error: any) {
-              // no internet or session expired -> keep waiting, try later
-              if (isNetworkError(error) || error.response.status === 401) break;
-
-              // server rejected it -> failed, driver can Retry
-              updateChange(change.changeId, {
-                state: 'failed',
-                error: getErrorMessage(error),
-              });
-            }
+          try {
+            do {
+              syncAgain = false;
+              const { refreshToken } = await authStorage.getTokens();
+              if (!refreshToken) break; // logged out
+              await sendWaitingChanges();
+            } while (syncAgain);
+          } finally {
+            isSyncing = false;
           }
-
-          isSyncing = false;
         },
 
         retryChange: (changeId) => {

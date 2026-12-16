@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import Storage from 'expo-sqlite/kv-store';
 import { deliveriesApi } from '@/services/deliveriesApi';
+import { deliveryCache } from '@/lib/deliveryCache';
 import { authStorage } from '@/services/authStorage';
 import { useChangesStore } from '@/store/changesStore';
 import type { PendingChange } from '@/types';
@@ -134,5 +135,44 @@ describe('offline sync (changesStore)', () => {
     await Promise.all([store().syncChanges(), store().syncChanges()]);
 
     expect(updateDelivery).toHaveBeenCalledTimes(1);
+  });
+
+  it('a change saved while a sync is running is sent by that sync', async () => {
+    useChangesStore.setState({ changes: [change('c1')] });
+
+    // c1 is still uploading when the driver saves c2
+    let finishUpload = () => {};
+    updateDelivery.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishUpload = () => resolve({} as never);
+        }),
+    );
+    updateDelivery.mockResolvedValue({} as never);
+
+    const firstSync = store().syncChanges();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    useChangesStore.setState({
+      changes: [change('c2', '1002'), ...store().changes],
+    });
+    store().syncChanges(); // returns at once: a sync is already running
+
+    finishUpload();
+    await firstSync;
+
+    expect(stateOf('c1')).toBe('sent');
+    expect(stateOf('c2')).toBe('sent');
+  });
+
+  it('keeps the server reply, so the update screen shows the new status', async () => {
+    useChangesStore.setState({ changes: [change('c1')] });
+    updateDelivery.mockResolvedValueOnce({
+      id: '1001',
+      status: 'Delivered',
+    } as never);
+
+    await store().syncChanges();
+
+    expect(deliveryCache.get('1001')?.status).toBe('Delivered');
   });
 });

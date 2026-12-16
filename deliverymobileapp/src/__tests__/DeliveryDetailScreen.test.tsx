@@ -59,7 +59,7 @@ describe('Update delivery screen (/delivery/[id])', () => {
     jest.clearAllMocks();
     mockId = '1001';
     deliveryCache.save([delivery]);
-    useChangesStore.setState({ addChange });
+    useChangesStore.setState({ addChange, changes: [] });
     jest.mocked(useNetInfo).mockReturnValue({ isConnected: true } as any);
 
     // Location allowed and GPS fix found
@@ -79,6 +79,34 @@ describe('Update delivery screen (/delivery/[id])', () => {
     expect(screen.getByText('DO-1001')).toBeOnTheScreen();
     expect(screen.getByText('Kurinji Demo Stores')).toBeOnTheScreen();
     expect(screen.getByRole('radio', { name: 'In transit' })).toBeChecked();
+    expect(await screen.findByText('Location captured')).toBeOnTheScreen();
+  });
+
+  it('starts from a change saved on the phone, not the old status', async () => {
+    // Delivered was saved offline and is not on the server yet
+    useChangesStore.setState({
+      changes: [
+        {
+          changeId: '1001-1',
+          deliveryId: '1001',
+          orderNumber: 'DO-1001',
+          customer: 'Kurinji Demo Stores',
+          fromStatus: 'In transit',
+          status: 'Delivered',
+          remarks: 'Left at gate',
+          photoUri: 'file:///documents/1001-1.jpg',
+          location: null,
+          state: 'waiting',
+          error: null,
+          createdAt: new Date().toISOString(),
+          sentAt: null,
+        },
+      ],
+    });
+    await render(<DeliveryDetailScreen />);
+
+    expect(screen.getByRole('radio', { name: 'Delivered' })).toBeChecked();
+    expect(screen.getByDisplayValue('Left at gate')).toBeOnTheScreen();
     expect(await screen.findByText('Location captured')).toBeOnTheScreen();
   });
 
